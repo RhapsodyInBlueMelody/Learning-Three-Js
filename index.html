@@ -384,6 +384,90 @@
             border-color: rgba(0, 245, 255, .35);
             color: #00f5ff;
         }
+
+        .abtn.active {
+            color: #00f5ff;
+            background: rgba(0, 245, 255, .09);
+            border-color: #00f5ff;
+            text-shadow: 0 0 6px #00f5ff, 0 0 16px rgba(0, 245, 255, .6);
+        }
+
+        /* ── CRT OVERLAY LAYER ──
+           Same three tricks as the panel demo, just scaled up to full
+           viewport and sitting above the Three.js canvas + HUD. All three
+           are pointer-events:none so OrbitControls dragging and the
+           anim-picker buttons underneath still work normally. */
+
+        #crt-vignette {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+            pointer-events: none;
+            background: radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, .55) 100%);
+        }
+
+        #crt-scanlines {
+            position: fixed;
+            inset: 0;
+            z-index: 51;
+            pointer-events: none;
+            background: repeating-linear-gradient(to bottom,
+                    rgba(0, 0, 0, 0) 0px,
+                    rgba(0, 0, 0, 0) 1px,
+                    rgba(0, 0, 0, .12) 2px,
+                    rgba(0, 0, 0, 0) 3px);
+            mix-blend-mode: multiply;
+        }
+
+        #crt-flicker {
+            position: fixed;
+            inset: 0;
+            z-index: 52;
+            pointer-events: none;
+            background: #cceeff;
+            opacity: 0;
+            animation: crt-flicker 6.5s infinite;
+        }
+
+        @keyframes crt-flicker {
+
+            0%,
+            100% {
+                opacity: 0;
+            }
+
+            2% {
+                opacity: .025;
+            }
+
+            3% {
+                opacity: 0;
+            }
+
+            41% {
+                opacity: 0;
+            }
+
+            42% {
+                opacity: .04;
+            }
+
+            43% {
+                opacity: 0;
+            }
+
+            77% {
+                opacity: 0;
+            }
+
+            78% {
+                opacity: .02;
+            }
+
+            79% {
+                opacity: 0;
+            }
+        }
     </style>
 </head>
 
@@ -484,7 +568,7 @@
             </div>
             <div class="bdiv"></div>
             <div class="bitem">
-                <div class="bval">4</div>
+                <div class="bval">2</div>
                 <div class="blbl">Anims</div>
             </div>
             <div class="bdiv"></div>
@@ -495,14 +579,27 @@
         </div>
     </div>
 
+    <!--
+      Only two clips are exposed now: the intro (plays once on load,
+      replayable on demand) and idle (loops forever after intro finishes).
+      If your GLB still contains "Intro.001" / "Intro.002" internally,
+      they're simply never referenced here — but the real fix is deleting
+      those extra NLA strips/actions in Blender before re-exporting, so
+      the .glb file itself isn't carrying dead animation data.
+    -->
     <div id="anim-picker">
         <div class="plbl">// test animations</div>
-        <button class="abtn" onclick="replayIntro('Intro')">Intro v1</button>
-        <button class="abtn" onclick="replayIntro('Intro.001')">Intro v2</button>
-        <button class="abtn" onclick="replayIntro('Intro.002')">Intro v3</button>
-        <button class="abtn" onclick="playIdleOnly()">Idle only</button>
+        <button class="abtn" id="btn-intro" onclick="replayIntro()">Replay intro</button>
+        <button class="abtn" id="btn-idle" onclick="playIdleOnly()">Idle only</button>
         <button class="abtn"> <a href="/c4n-lidar.html" style="color: cyan;">Initialize LiDAR Stream</a> </button>
     </div>
+
+    <!-- CRT overlay layer: vignette darkens corners, scanlines add the
+         horizontal CRT texture, flicker jitters opacity irregularly.
+         Order matters — vignette first (bottom), flicker last (top). -->
+    <div id="crt-vignette"></div>
+    <div id="crt-scanlines"></div>
+    <div id="crt-flicker"></div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
@@ -560,6 +657,13 @@
         let currentAction = null;
         const clock = new THREE.Clock();
 
+        // Only these two clip names are used anywhere in this file now.
+        // If your GLB's intro clip is actually named "Intro.001" instead
+        // of "Intro", change INTRO_CLIP below to match — check the console
+        // warning that fires on load if the name doesn't match.
+        const INTRO_CLIP = 'Intro';
+        const IDLE_CLIP = 'Idle';
+
         const loader = new THREE.GLTFLoader();
         loader.load('./C4N.glb',
             function (gltf) {
@@ -579,8 +683,15 @@
                 mixer = new THREE.AnimationMixer(model);
                 gltf.animations.forEach(clip => {anims[clip.name] = mixer.clipAction(clip);});
 
+                if (!anims[INTRO_CLIP] || !anims[IDLE_CLIP]) {
+                    console.warn(
+                        'Expected clips "' + INTRO_CLIP + '" and "' + IDLE_CLIP +
+                        '" but the GLB contains:', Object.keys(anims)
+                    );
+                }
+
                 hideLoader();
-                playIntroThenIdle('Intro');
+                playIntroThenIdle();
                 setTimeout(() => {document.getElementById('anim-picker').style.opacity = '1';}, 600);
             },
             function (xhr) {
@@ -591,16 +702,16 @@
             function (err) {console.error('GLB load failed:', err);}
         );
 
-        function playIntroThenIdle(introName) {
-            if (!anims[introName] || !anims['Idle']) {playIdleOnly(); return;}
+        function playIntroThenIdle() {
+            if (!anims[INTRO_CLIP] || !anims[IDLE_CLIP]) {playIdleOnly(); return;}
             mixer.stopAllAction();
-            const intro = anims[introName];
-            const idle = anims['Idle'];
+            const intro = anims[INTRO_CLIP];
+            const idle = anims[IDLE_CLIP];
             intro.setLoop(THREE.LoopOnce);
             intro.clampWhenFinished = true;
             intro.reset().play();
             currentAction = intro;
-            setHUD(introName, 'INCOMING');
+            setHUD(INTRO_CLIP, 'INCOMING');
             mixer.addEventListener('finished', function onDone(e) {
                 if (e.action !== intro) return;
                 mixer.removeEventListener('finished', onDone);
@@ -608,23 +719,28 @@
                 idle.reset().play();
                 intro.crossFadeTo(idle, 0.5, true);
                 currentAction = idle;
-                setHUD('IDLE', 'SCANNING');
+                setHUD(IDLE_CLIP, 'SCANNING');
             });
         }
 
         function playIdleOnly() {
-            if (!anims['Idle']) return;
+            if (!anims[IDLE_CLIP]) return;
             mixer.stopAllAction();
-            anims['Idle'].setLoop(THREE.LoopRepeat);
-            anims['Idle'].reset().play();
-            currentAction = anims['Idle'];
-            setHUD('IDLE', 'SCANNING');
+            anims[IDLE_CLIP].setLoop(THREE.LoopRepeat);
+            anims[IDLE_CLIP].reset().play();
+            currentAction = anims[IDLE_CLIP];
+            setHUD(IDLE_CLIP, 'SCANNING');
         }
 
-        function replayIntro(name) {playIntroThenIdle(name);}
+        function replayIntro() {playIntroThenIdle();}
         function setHUD(animName, status) {
             document.getElementById('b-anim').textContent = animName;
             document.getElementById('status-val').textContent = status;
+            const introBtn = document.getElementById('btn-intro');
+            const idleBtn = document.getElementById('btn-idle');
+            const onIdle = animName === IDLE_CLIP;
+            introBtn.classList.toggle('active', !onIdle);
+            idleBtn.classList.toggle('active', onIdle);
         }
 
         function hideLoader() {
